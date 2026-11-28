@@ -57,7 +57,7 @@ struct AppConfig {
   bool week_start_monday; // 日历一周起始：true=周一，false=周日；默认 true
   int16_t tz_offset_min;  // 时区相对 UTC 分钟数；默认 480（UTC+8）
   uint16_t ntp_interval_days; // NTP 周期天数；默认 30（复位后仍会校一次）
-  uint8_t apps_enabled;   // bit i = AppId i 是否启用；默认全开
+  uint32_t apps_enabled;  // bit i = AppId i 是否启用；默认全开（含实验 App）
 
   // 待办：true=用本机正文（LittleFS），false=拉 Portal 日记
   bool todo_use_local;
@@ -156,7 +156,7 @@ bool saveAlbumShowHeader(bool show);
 bool saveWeekStartMonday(bool monday);
 bool saveTimezoneOffsetMin(int16_t minutes);
 bool saveNtpIntervalDays(uint16_t days);
-bool saveAppsEnabled(uint8_t mask);
+bool saveAppsEnabled(uint32_t mask);
 bool setAppEnabled(uint8_t app_id, bool enabled);  // 至少保留一个
 
 String appConfigToJson(bool mask_secrets = false);

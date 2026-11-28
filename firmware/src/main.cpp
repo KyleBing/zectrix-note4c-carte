@@ -33,6 +33,9 @@
 #include "app_chess.h"
 #include "app_quote.h"
 #include "app_schedule.h"
+// LAB_PACK
+#include "app_lab.h"
+// /LAB_PACK
 #include "app_apps.h"
 #include "app_theme.h"
 #include "app_led.h"
@@ -285,6 +288,23 @@ static bool showCurrentApp(bool refresh) {
       if (refresh) quoteAdvanceIndex(g_quote_index, 1);
       return quoteShow(epd, g_quote_index);
     }
+    // LAB_PACK
+    case AppId::Market:
+    case AppId::Today:
+    case AppId::Countdown:
+    case AppId::Sun:
+    case AppId::Word:
+    case AppId::Read:
+    case AppId::Habit:
+    case AppId::Map:
+    case AppId::Almanac:
+    case AppId::Holiday:
+    case AppId::Course:
+    case AppId::Clock:
+    case AppId::Memo:
+    case AppId::Plant:
+      return labShow(epd, g_app, refresh);
+    // /LAB_PACK
     default:
       return false;
   }
@@ -309,6 +329,9 @@ static void applyBootSkip(uint8_t n) {
   } else if (g_app == AppId::Quote) {
     for (uint8_t i = 0; i < n; i++) quoteAdvanceIndex(g_quote_index, 1);
     Serial.printf("[UI] quote skip %u -> %d/%d\n", (unsigned)n, g_quote_index, quoteCount());
+  } else if (labOwns(g_app)) {  // LAB_PACK
+    labApplyBoot(g_app, n);
+    Serial.printf("[UI] lab boot %u app=%s\n", (unsigned)n, appIdName(g_app));
   }
 }
 
@@ -494,6 +517,8 @@ void setup() {
       due = chessAutoRefreshDue();
     } else if (g_app == AppId::Quote) {
       due = quoteAutoRefreshDue();
+    } else if (labOwns(g_app)) {  // LAB_PACK
+      due = labAutoRefreshDue(g_app);
     }
     Serial.printf("[PWR] timer job app=%s due=%d\n", appIdName(g_app), (int)due);
     if (due) {
@@ -505,11 +530,13 @@ void setup() {
             saveWeatherLastUnixForMode(static_cast<uint8_t>(g_weather_mode), (uint32_t)now);
           else if (g_app == AppId::Chess) saveChessLastUnix((uint32_t)now);
           else if (g_app == AppId::Quote) saveQuoteLastUnix((uint32_t)now);
+          else if (labOwns(g_app)) labStampNow(g_app);  // LAB_PACK
         }
       }
       epd.suppressInterruptOnce();
-      const bool ok =
-          showCurrentApp(g_app == AppId::Album || g_app == AppId::Chess || g_app == AppId::Quote);
+      const bool ok = showCurrentApp(g_app == AppId::Album || g_app == AppId::Chess ||
+                                     g_app == AppId::Quote ||
+                                     (labOwns(g_app) && labTimerAdvances(g_app)));  // LAB_PACK
       Serial.printf("[PWR] timer refresh ok=%d -> sleep\n", (int)ok);
       persistUi();
     } else {
@@ -524,7 +551,13 @@ void setup() {
 
   // 新固件刷入后首屏展示 LOGO/版本（每个 APP_BUILD 一次）；平时上电仍不刷屏
   if (splashShowIfNeeded(epd)) {
-    Serial.printf("[UI] splash build=%d\n", APP_BUILD);
+    // 接电（含 USB 刷机）闪屏后保持开机，避免刷完还要再按键
+    if (batteryOnPower()) {
+      Serial.printf("[UI] splash build=%d -> stay on (powered)\n", APP_BUILD);
+    } else {
+      Serial.printf("[UI] splash build=%d -> sleep\n", APP_BUILD);
+      powerOffNow();  // 未接电：闪屏后关机，按下键再开机
+    }
   }
   ledBootFlash();
   powerIdleSetTimeoutSec(getAppConfig().idle_off_sec);
@@ -659,6 +692,15 @@ void loop() {
       runShow(true);
       return;
     }
+    // LAB_PACK
+    if (labOwns(g_app) && labAutoRefreshDue(g_app)) {
+      busy = true;
+      Serial.printf("[UI] lab auto-refresh app=%s\n", appIdName(g_app));
+      labStampNow(g_app);
+      runShow(labTimerAdvances(g_app));
+      return;
+    }
+    // /LAB_PACK
     if (g_app == AppId::Calendar && calendarAutoRefreshDue()) {
       busy = true;
       Serial.println("[UI] calendar midnight auto-refresh");

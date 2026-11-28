@@ -49,6 +49,7 @@ NAV = [
     ("/album", "相册", "app"),
     ("/chess", "象棋", "app"),
     ("/quote", "名言", "app"),
+    ("/lab", "实验", "app"),
     ("/schedule", "日程", "misc"),
     ("/errors", "错误", "misc"),
     ("/help", "帮助", "misc"),
@@ -212,7 +213,7 @@ def page_wifi() -> str:
             f"<label class=wifi-active><input type=radio name=active{chk}> Active</label>"
             f"<span class=wifi-idx>#{i+1}</span></div>"
             f'<input class=wifi-ssid value="{ssid}" placeholder="SSID">'
-            f'<input class=wifi-pass type=password value="{pass_}" placeholder="密码">'
+            f'<input class=wifi-pass type=text value="{pass_}" placeholder="密码" autocomplete=off spellcheck=false>'
             f"</div>"
         )
     return (
@@ -408,6 +409,33 @@ def page_errors() -> str:
     )
 
 
+def page_lab() -> str:
+    return (
+        "<section><h2>实验应用</h2>"
+        "<p class=hint>本机预览只放布局。真机在 /lab 配置，屏上不画顶栏和底栏。"
+        "后面还有地图、黄历、假日、课表、时钟、便签、浇水，说明见文档实验页。</p></section>"
+        "<section><h2><span class=set-step>1</span>行情</h2>"
+        "<p class=hint>红涨黑跌。示例代码：黄金 118.AU9999，白银 118.AG9999，"
+        "离岸人民币 133.USDCNH，茅台 1.600519。</p>"
+        "<form><div class=btn-row>"
+        "<label style=flex:1>名称<br><input value=黄金></label>"
+        "<label style=flex:1>代码<br><input value=118.AU9999></label></div>"
+        "<label>曲线</label><select><option>分时</option><option>日K</option><option>周K</option></select>"
+        "<label>定时刷新</label><select><option>30 分钟</option><option>1 小时</option></select>"
+        "<div class=btn-row><button type=button>保存行情</button></div></form></section>"
+        "<section><h2><span class=set-step>2</span>倒数</h2>"
+        "<form><div class=btn-row>"
+        "<label style=flex:1>名字<br><input placeholder=春节></label>"
+        "<label style=flex:1>日期<br><input placeholder=2027-02-06></label></div>"
+        "<div class=btn-row><button type=button>保存倒数</button></div></form></section>"
+        "<section><h2><span class=set-step>3</span>日月</h2>"
+        "<form><label>地点</label><input value=北京>"
+        "<div class=btn-row><label>纬度<br><input value=39.90></label>"
+        "<label>经度<br><input value=116.40></label></div>"
+        "<div class=btn-row><button type=button>保存日月</button></div></form></section>"
+    )
+
+
 def page_help() -> str:
     rows = [
         ("led-anim-solid", "常亮", "按键按下期间灯一直亮着。", "BOOT / UP / DOWN"),
@@ -440,6 +468,7 @@ PAGES = {
     "/album": page_album,
     "/chess": page_chess,
     "/quote": page_quote,
+    "/lab": page_lab,
     "/schedule": page_schedule,
     "/errors": page_errors,
     "/help": page_help,

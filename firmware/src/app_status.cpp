@@ -1,6 +1,9 @@
 #include "app_status.h"
 
 #include "app_album.h"
+// LAB_PACK
+#include "app_lab.h"
+// /LAB_PACK
 #include "app_apps.h"
 #include "app_battery.h"
 #include "app_config.h"
@@ -250,6 +253,13 @@ bool statusShow(EpdSsd2683 &epd) {
       y = drawKv(epd, y, "名言定时", val, Theme::Alert);
     }
   }
+  // LAB_PACK
+  {
+    char lab[48];
+    labStatusText(lab, sizeof(lab));
+    y = drawKv(epd, y, "实验", lab);
+  }
+  // /LAB_PACK
   y = drawKv(epd, y, "日历刷新", "跨天自动(停在日历时)");
   if (cfg.quiet_en && cfg.quiet_count > 0) {
     snprintf(val, sizeof(val), "开 %u 段", (unsigned)cfg.quiet_count);

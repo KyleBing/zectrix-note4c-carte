@@ -171,13 +171,10 @@ bool todoRefreshAndDraw(EpdSsd2683 &epd) {
   }
 
   if (!wifiIsStaConnected()) {
-    if (!hasSavedWifiConfig()) {
-      d.message = "无 WiFi 配置。长按上键打开配置网页（热点 Note4C-Carte）。";
-      return failDraw();
-    }
-    if (!wifiConnectSaved(18000)) {
-      d.message = "WiFi 连接失败。长按上键打开热点配网，检查 SSID/密码。";
-      return failDraw();
+    if (!hasSavedWifiConfig() || !wifiPrepareSta(18000)) {
+      errorLog("todo", "no wifi");
+      wifiDrawNoNetworkPage(epd);
+      return true;
     }
   }
 

@@ -27,7 +27,7 @@ hero:
 
 features:
   - title: 多 App + Web 配网
-    details: 待办、日历、天气、相册、状态、象棋、名言；日程页管定时 / 静默 / 每日切 App；长按上键开配置站
+    details: 待办、日历、天气、相册、状态、象棋、名言，以及一组可关的实验页；日程页管定时 / 静默 / 每日切 App；长按上键开配置站
   - title: 按键与可打断全刷
     details: UP/DOWN 切 App，BOOT 只做页内动作；四色全刷约 16 秒，刷屏中按键可立刻中断并切到目标页
   - title: 错误可追溯
@@ -54,4 +54,4 @@ pio run -t upload       # 刷写
 pio device monitor      # 串口 115200
 ```
 
-更多：[固件功能说明](/features/) · [App 功能说明](/features/apps) · [行为机制](/features/behavior) · [硬件参数](/hardware/note4c)
+更多：[固件功能说明](/features/) · [App 功能说明](/features/apps) · [实验页](/features/lab) · [行为机制](/features/behavior) · [硬件参数](/hardware/note4c)

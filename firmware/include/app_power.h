@@ -61,8 +61,8 @@ void powerIdlePoll(bool inhibit);
 // Pet task WDT + yield. Call from blocking waits (EPD, HTTP body, WiFi).
 void wdtPet();
 
-// Temporarily unsubscribe whatever TWDT already watches (loop / idle0 / idle1).
-// Restores only those; does not newly enable loop WDT. Nested.
+// Pause TWDT for long ops: drop loop WDT if on; IDF5+ uses reconfigure(idle_core_mask=0)
+// (not disableCore0WDT — that leaves idle hook → "task not found" spam). Nested.
 void wdtLongOpBegin();
 void wdtLongOpEnd();
 

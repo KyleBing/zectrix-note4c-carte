@@ -1,6 +1,9 @@
 #include "app_power.h"
 #include "app_battery.h"
 #include "app_config.h"
+// LAB_PACK
+#include "app_lab.h"
+// /LAB_PACK
 #include "app_schedule.h"
 #include "app_rtc.h"
 #include "board.h"
@@ -18,8 +21,12 @@ extern bool loopTaskWDTEnabled;
 
 static int g_wdt_long_op = 0;
 static bool g_wdt_had_loop = false;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+static uint32_t g_wdt_idle_mask = 0;  // 长操作前保存的 idle_core_mask
+#else
 static bool g_wdt_had_idle0 = false;
 static bool g_wdt_had_idle1 = false;
+#endif
 
 static bool idleWatched(int core) {
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
@@ -29,6 +36,18 @@ static bool idleWatched(int core) {
 #endif
   return idle && esp_task_wdt_status(idle) == ESP_OK;
 }
+
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+// 与 powerBegin 一致：30s / panic；mask 控制是否盯 idle
+static void twdtReconfigure(uint32_t idle_core_mask) {
+  esp_task_wdt_config_t twdt = {
+      .timeout_ms = 30000,
+      .idle_core_mask = idle_core_mask,
+      .trigger_panic = true,
+  };
+  esp_task_wdt_reconfigure(&twdt);
+}
+#endif
 
 void wdtPet() {
   yield();
@@ -43,20 +62,39 @@ void wdtLongOpBegin() {
   // enableCore1WDT，否则会把本来没订阅的任务加进 TWDT，刷屏 10s 必复位。
   g_wdt_had_loop = loopTaskWDTEnabled;
   if (g_wdt_had_loop) disableLoopWDT();
+
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+  // disableCore0WDT() 只删订阅、不卸 idle hook → 刷屏狂刷 "task not found"。
+  // reconfigure(idle_core_mask=0) 会正确取消 idle 监控与 hook。
+  g_wdt_idle_mask = 0;
+  if (idleWatched(0)) g_wdt_idle_mask |= (1u << 0);
+#ifndef CONFIG_FREERTOS_UNICORE
+  if (idleWatched(1)) g_wdt_idle_mask |= (1u << 1);
+#endif
+  if (g_wdt_idle_mask != 0) twdtReconfigure(0);
+#else
   g_wdt_had_idle0 = idleWatched(0);
   if (g_wdt_had_idle0) disableCore0WDT();
 #ifndef CONFIG_FREERTOS_UNICORE
   g_wdt_had_idle1 = idleWatched(1);
   if (g_wdt_had_idle1) disableCore1WDT();
 #endif
+#endif
 }
 
 void wdtLongOpEnd() {
   if (g_wdt_long_op <= 0) return;
   if (--g_wdt_long_op > 0) return;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+  if (g_wdt_idle_mask != 0) {
+    twdtReconfigure(g_wdt_idle_mask);
+    g_wdt_idle_mask = 0;
+  }
+#else
   if (g_wdt_had_idle0) enableCore0WDT();
 #ifndef CONFIG_FREERTOS_UNICORE
   if (g_wdt_had_idle1) enableCore1WDT();
+#endif
 #endif
   if (g_wdt_had_loop) enableLoopWDT();
 }
@@ -206,19 +244,22 @@ void powerBegin() {
   // 默认 5s；HTTPS / 四色全刷经常更长。只拉长超时，不额外订阅 loop 任务。
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
   // Arduino-ESP32 3.x / IDF 5：旧的 (timeout_s, panic) 签名已移除。
-  esp_task_wdt_config_t twdt = {
-      .timeout_ms = 30000,
-      .idle_core_mask = 0,
-      .trigger_panic = true,
-  };
+  uint32_t idle_mask = 0;
 #if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
-  twdt.idle_core_mask |= (1 << 0);
+  idle_mask |= (1u << 0);
 #endif
 #if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1
-  twdt.idle_core_mask |= (1 << 1);
+  idle_mask |= (1u << 1);
 #endif
-  if (esp_task_wdt_reconfigure(&twdt) == ESP_ERR_INVALID_STATE) {
-    esp_task_wdt_init(&twdt);
+  {
+    esp_task_wdt_config_t twdt = {
+        .timeout_ms = 30000,
+        .idle_core_mask = idle_mask,
+        .trigger_panic = true,
+    };
+    if (esp_task_wdt_reconfigure(&twdt) == ESP_ERR_INVALID_STATE) {
+      esp_task_wdt_init(&twdt);
+    }
   }
 #else
   esp_task_wdt_init(30, true);
@@ -337,6 +378,10 @@ time_t powerNextWakeUnix(AppId app) {
     }
     return scheduleClampWakeOutOfQuiet((time_t)last + (time_t)iv);
   }
+
+  // LAB_PACK
+  if (labOwns(app)) return labNextWakeUnix(app, now);
+  // /LAB_PACK
 
   return 0;
 }

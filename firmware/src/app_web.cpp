@@ -3,6 +3,9 @@
 #include "app_apps.h"
 #include "app_chess.h"
 #include "app_quote.h"
+// LAB_PACK
+#include "app_lab.h"
+// /LAB_PACK
 #include "app_schedule.h"
 #include "app_todo_store.h"
 #include "app_wifi.h"
@@ -43,6 +46,7 @@ enum class NavTab : uint8_t {
   Album,
   Chess,
   Quote,
+  Lab,  // LAB_PACK
   Schedule,
   Errors
 };
@@ -77,9 +81,8 @@ section{display:block;background:#fff;border-radius:12px;padding:18px 16px;margi
 h2{font-size:15px;margin:0 0 14px;font-weight:650}
 .hint{color:#6b6b6b;font-size:13px;margin:0 0 14px}
 .ok{color:#0a7a4b}.err{color:#8b2010}
-.flash{padding:10px 12px;border-radius:8px;margin:0 0 14px;font-size:13px}
-.flash.ok{background:#e8f7ef;color:#0a7a4b}
-.flash.err{background:#fdecec;color:#8b2010}
+/* 页内 flash 由页脚脚本转成 Toast，避免顶栏提示把滚动条拉回页首 */
+.flash{display:none!important}
 label{display:block;font-size:12px;margin:12px 0 5px;color:#555;font-weight:500}
 input,textarea,select{width:100%;padding:10px 12px;border:1px solid #ddd;border-radius:8px;font-size:14px;background:#fafafa}
 input:focus,textarea:focus,select:focus{outline:0;border-color:#1a1a1a;background:#fff}
@@ -525,6 +528,11 @@ static void appendFlashFromQuery(String &b) {
   else if (code == "quote_add") msg = "已添加名言";
   else if (code == "quote_del") msg = "已删除名言";
   else if (code == "quote_reset") msg = "已恢复内置名言与诗词";
+  else if (code == "lab") msg = "实验应用已保存";  // LAB_PACK
+  else if (code == "lab_bad") {                    // LAB_PACK
+    msg = "实验应用没保存成";
+    err = true;
+  }
   else if (code == "todo_local") msg = "本机待办已保存";
   else if (code == "todo_mode") msg = "待办数据源已切换";
   else if (code == "quiet") msg = "静默时段已保存";
@@ -573,6 +581,7 @@ static void sendHtml(NavTab active, const String &body, SendHtmlExtraFn extra = 
     appendNavLink(nav, NavTab::Album, active, "/album", "相册");
     appendNavLink(nav, NavTab::Chess, active, "/chess", "象棋");
     appendNavLink(nav, NavTab::Quote, active, "/quote", "名言");
+    appendNavLink(nav, NavTab::Lab, active, "/lab", "实验");  // LAB_PACK
     appendNavSep(nav);
     // 其它：日程 / 错误 / 帮助
     appendNavLink(nav, NavTab::Schedule, active, "/schedule", "日程");
@@ -592,7 +601,59 @@ static void sendHtml(NavTab active, const String &body, SendHtmlExtraFn extra = 
 
   if (body.length()) g_server.sendContent(body);
   if (extra) extra(g_server);
-  g_server.sendContent(F("</main></body></html>"));
+  // 全局 Toast：把 .flash / ?ok= 提示改成浮层；设置页应用开关走 AJAX
+  g_server.sendContent(F("</main><div id=page-toast class=ed-toast></div><script>"
+                         "(function(){"
+                         "var tTimer;"
+                         "function pageToast(msg,err){"
+                         "var el=document.getElementById('page-toast');"
+                         "if(!el)return;"
+                         "el.textContent=msg||'';"
+                         "el.className='ed-toast'+(err?' err':'')+' show';"
+                         "clearTimeout(tTimer);"
+                         "tTimer=setTimeout(function(){el.className='ed-toast';},2200);"
+                         "}"
+                         "if(!window.toast)window.toast=pageToast;"
+                         "document.querySelectorAll('.flash').forEach(function(el){"
+                         "var msg=(el.textContent||'').trim();"
+                         "if(msg)(window.toast||pageToast)(msg,el.classList.contains('err'));"
+                         "el.remove();"
+                         "});"
+                         "var grid=document.querySelector('.app-grid');"
+                         "if(grid)grid.addEventListener('submit',function(e){"
+                         "var form=e.target;"
+                         "if(!form||form.tagName!=='FORM')return;"
+                         "e.preventDefault();"
+                         "var btn=form.querySelector('button.app-card');"
+                         "var idEl=form.querySelector('[name=id]');"
+                         "if(!idEl)return;"
+                         "if(btn)btn.disabled=true;"
+                         "fetch('/apps?ajax=1',{method:'POST',"
+                         "headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},"
+                         "body:'id='+encodeURIComponent(idEl.value)})"
+                         ".then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});})"
+                         ".then(function(x){"
+                         "if(btn)btn.disabled=false;"
+                         "if(!x.j||!x.j.ok){"
+                         "pageToast((x.j&&x.j.msg)||'至少保留一个应用',true);"
+                         "return;"
+                         "}"
+                         "var on=!!x.j.enabled;"
+                         "if(btn){"
+                         "btn.className='app-card '+(on?'on':'off');"
+                         "var st=btn.querySelector('.st');"
+                         "if(st)st.textContent=on?'已启用 · 点击关闭':'已关闭 · 点击启用';"
+                         "}"
+                         "var nm=btn&&btn.querySelector('.name');"
+                         "pageToast((on?'已启用 ':'已关闭 ')+(nm?nm.textContent:''));"
+                         "})"
+                         ".catch(function(){"
+                         "if(btn)btn.disabled=false;"
+                         "pageToast('请求失败',true);"
+                         "});"
+                         "});"
+                         "})();"
+                         "</script></body></html>"));
   g_server.sendContent("");  // end chunked
 }
 
@@ -910,8 +971,8 @@ static const char *appCardSvg(AppId id) {
       return "<svg viewBox='0 0 24 24' fill='none' stroke='#1a1a1a' stroke-width='2'>"
              "<path d='M7 8h5v5H8a1 1 0 0 1-1-1V8zM14 8h5v5h-4a1 1 0 0 1-1-1V8z'/>"
              "<path d='M8 13c0 3 2 5 4 6M16 13c0 3 2 5 4 6'/></svg>";
-    default:
-      return "";
+    default:  // LAB_PACK
+      return labCardSvg(id);
   }
 }
 
@@ -1171,8 +1232,23 @@ static void handleChessPost() {
 static void handleAppsPost() {
   const uint8_t id = (uint8_t)g_server.arg("id").toInt();
   const bool currently = (getAppConfig().apps_enabled & (1u << id)) != 0;
+  // ajax=1：只回 JSON，前端原地改卡片，避免整页刷新滚回顶部
+  const bool ajax = g_server.hasArg("ajax");
   if (!setAppEnabled(id, !currently)) {
+    if (ajax) {
+      g_server.send(400, "application/json",
+                    "{\"ok\":false,\"msg\":\"至少保留一个应用\"}");
+      return;
+    }
     redirectOk("/settings", "apps_last");
+    return;
+  }
+  if (ajax) {
+    const bool enabled = !currently;
+    char buf[72];
+    snprintf(buf, sizeof(buf), "{\"ok\":true,\"id\":%u,\"enabled\":%s}", (unsigned)id,
+             enabled ? "true" : "false");
+    g_server.send(200, "application/json", buf);
     return;
   }
   redirectOk("/settings", "apps");
@@ -1264,9 +1340,9 @@ static void handleWifiGet() {
     b += F("\" placeholder=\"SSID\" autocomplete=off spellcheck=false>");
     b += F("<input class=wifi-pass name=pass");
     b += String(i);
-    b += F(" type=password value=\"");
+    b += F(" type=text value=\"");
     b += htmlEscapeAttr(pass);
-    b += F("\" placeholder=\"密码\" autocomplete=new-password>");
+    b += F("\" placeholder=\"密码\" autocomplete=off spellcheck=false>");
     b += F("</div>");
   }
   b += F("<div class=btn-row><button type=submit>保存 WiFi</button></div></form></section>");
@@ -2558,6 +2634,21 @@ static void handleErrorsGet() {
   sendHtml(NavTab::Errors, b);
 }
 
+// LAB_PACK
+static void handleLabGet() {
+  String b;
+  appendFlashFromQuery(b);
+  labWebAppend(b);
+  sendHtml(NavTab::Lab, b);
+}
+
+static void handleLabPost() {
+  const char *code = "lab";
+  labWebPost(g_server, code);
+  redirectOk("/lab", code);
+}
+// /LAB_PACK
+
 static void handleErrorsClear() {
   errorLogClear();
   redirectOk("/errors", "err_cleared");
@@ -2574,6 +2665,10 @@ static void registerRoutes() {
   g_server.on("/chess", HTTP_POST, handleChessPost);
   g_server.on("/quote", HTTP_GET, handleQuoteGet);
   g_server.on("/quote", HTTP_POST, handleQuotePost);
+  // LAB_PACK
+  g_server.on("/lab", HTTP_GET, handleLabGet);
+  g_server.on("/lab", HTTP_POST, handleLabPost);
+  // /LAB_PACK
   g_server.on("/schedule", HTTP_GET, handleScheduleGet);
   g_server.on("/schedule", HTTP_POST, handleSchedulePost);
   g_server.on("/time", HTTP_POST, handleTimePost);
@@ -2600,9 +2695,16 @@ bool webStart(bool force_ap, bool allow_ap_fallback) {
   bool ok = false;
 
   if (!force_ap && hasSavedWifiConfig()) {
-    Serial.println("[Web] try WiFi...");
-    wifiStopAp();
-    ok = wifiConnectSaved(15000);
+    // 已连上则直接用 STA；否则扫 3s 后只连可见已存 SSID（内部失败则走 AP）
+    if (wifiIsStaConnected() && (uint32_t)WiFi.localIP() != 0) {
+      Serial.println("[Web] STA already up");
+      ok = true;
+    } else {
+      Serial.println("[Web] try WiFi (scan then connect)...");
+      wifiStopAp();
+      ok = wifiConnectSaved(15000);
+      if (!ok) Serial.println("[Web] no usable WiFi in range -> AP");
+    }
   }
 
   if (!ok && (force_ap || allow_ap_fallback)) {

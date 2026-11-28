@@ -200,14 +200,8 @@ bool diaryRefreshAndDraw(EpdSsd2683 &epd) {
   if (!epd.ok()) return false;
   DiaryDetail d;
   if (!wifiIsStaConnected()) {
-    if (!hasSavedWifiConfig()) {
-      d.message = "No WiFi. hold UP = config web";
-      diaryDrawPage(epd, d, "no-wifi");
-      return false;
-    }
-    if (!wifiConnectSaved(18000)) {
-      d.message = "WiFi connect failed";
-      diaryDrawPage(epd, d, "wifi-fail");
+    if (!hasSavedWifiConfig() || !wifiPrepareSta(18000)) {
+      wifiDrawNoNetworkPage(epd);
       return false;
     }
   }

@@ -1302,6 +1302,14 @@ bool weatherShowMode(EpdSsd2683 &epd, WeatherMode mode) {
     return true;  // UI 已按 mode 刷新；BOOT 切换应看到标题变化，勿 ErrorBurst
   }
 
+  // 定时/手动刷新都先确保有网；没有可用 WiFi 时用居中提示页
+  String wifi_err;
+  if (!ensureWifi(wifi_err)) {
+    errorLog("weather", wifi_err.length() ? wifi_err : "no wifi");
+    wifiDrawNoNetworkPage(epd);
+    return true;
+  }
+
   bool fetched_ok = false;
   switch (mode) {
     case WeatherMode::Hour12:
