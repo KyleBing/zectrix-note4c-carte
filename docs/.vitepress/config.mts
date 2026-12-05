@@ -78,6 +78,7 @@ export default defineConfig({
           },
         ],
       },
+      { text: '实机照片', link: '/photos/' },
       { text: '硬件参数', link: '/hardware/note4c' },
       {
         text: DOC_VERSION,
@@ -97,6 +98,7 @@ export default defineConfig({
           { text: '固件功能', link: '/features/' },
           { text: 'App 功能', link: '/features/apps' },
           { text: '行为机制', link: '/features/behavior' },
+          { text: '实机照片', link: '/photos/' },
         ],
       },
       {

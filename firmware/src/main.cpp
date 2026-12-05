@@ -247,11 +247,14 @@ static void drawConfigWebPage(bool ok) {
   const uint32_t idle = pcfg.idle_off_sec;
   if (idle == 0) {
     fontDrawTextWrapped(epd, 8, y, 384, kMaxY, "无操作自动关机：关闭", Theme::Fg);
-  } else if (pcfg.idle_off_on_power) {
-    snprintf(line, sizeof(line), "平时无操作 %u 秒关机（接电也关）", (unsigned)idle);
-    fontDrawTextWrapped(epd, 8, y, 384, kMaxY, line, Theme::Fg);
   } else {
-    snprintf(line, sizeof(line), "平时无操作 %u 秒关机（接电不关）", (unsigned)idle);
+    // 配置页用分钟展示（内部仍存秒）；不足 1 分钟时按 1 分钟显示
+    const unsigned mins = idle < 60 ? 1u : (unsigned)((idle + 59) / 60);
+    if (pcfg.idle_off_on_power) {
+      snprintf(line, sizeof(line), "平时无操作 %u 分钟关机（接电也关）", mins);
+    } else {
+      snprintf(line, sizeof(line), "平时无操作 %u 分钟关机（接电不关）", mins);
+    }
     fontDrawTextWrapped(epd, 8, y, 384, kMaxY, line, Theme::Fg);
   }
   epd.display(false);
@@ -289,20 +292,9 @@ static bool showCurrentApp(bool refresh) {
       return quoteShow(epd, g_quote_index);
     }
     // LAB_PACK
-    case AppId::Market:
-    case AppId::Today:
-    case AppId::Countdown:
     case AppId::Sun:
     case AppId::Word:
-    case AppId::Read:
-    case AppId::Habit:
-    case AppId::Map:
-    case AppId::Almanac:
-    case AppId::Holiday:
-    case AppId::Course:
-    case AppId::Clock:
     case AppId::Memo:
-    case AppId::Plant:
       return labShow(epd, g_app, refresh);
     // /LAB_PACK
     default:

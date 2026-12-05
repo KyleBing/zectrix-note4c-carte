@@ -52,6 +52,10 @@ bool diaryLogin(const char *email, const char *password, String &err) {
   JsonDocument body;
   body["email"] = email;
   body["password"] = password;
+  // portal-go：long_lived 签发无过期 JWT，墨水屏设备默认用长期凭证
+  body["long_lived"] = true;
+  body["client"] = "note4c-carte";
+  body["device_name"] = "Note4C Carte";
   String payload;
   serializeJson(body, payload);
 

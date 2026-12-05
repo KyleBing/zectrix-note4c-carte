@@ -608,7 +608,7 @@ String appConfigToJson(bool mask_secrets) {
   doc["tz_offset_min"] = g_cfg.tz_offset_min;
   doc["ntp_interval_days"] = g_cfg.ntp_interval_days;
   doc["apps_enabled"] = g_cfg.apps_enabled;
-  doc["apps_mask_ver"] = 5;  // 5：地图等后加的实验 App；升级时默认打开一次
+  doc["apps_mask_ver"] = 7;  // 7：实验页仅留日月/一词/便签
 
   doc["quiet_en"] = g_cfg.quiet_en;
   JsonArray quiet = doc["quiet"].to<JsonArray>();
@@ -808,6 +808,9 @@ bool appConfigFromJson(const char *json) {
     }
   }
 
+  const int mask_ver = doc["apps_mask_ver"].is<int>() ? doc["apps_mask_ver"].as<int>() : 0;
+
+  // 时间表：旧 AppId 映射到当前枚举（Sun=7 Word=8 Memo=9）
   g_cfg.app_sched_en = doc["app_sched_en"] | false;
   g_cfg.app_sched_count = 0;
   memset(g_cfg.app_sched, 0, sizeof(g_cfg.app_sched));
@@ -815,10 +818,27 @@ bool appConfigFromJson(const char *json) {
     for (JsonObject s : doc["app_sched"].as<JsonArray>()) {
       if (g_cfg.app_sched_count >= APP_SCHED_MAX) break;
       const int at = s["at"] | -1;
-      const int app = s["app"] | -1;
+      int app = s["app"] | -1;
       const int view = s["view"] | 0;
-      if (at < 0 || at > 1439) continue;
-      if (app < 0 || app >= static_cast<int>(AppId::Count)) continue;
+      if (at < 0 || at > 1439 || app < 0) continue;
+      if (mask_ver < 6) {
+        // 最初：Market=7 … Plant=20 → Sun/Word/Memo
+        static const int8_t kFromOrig[21] = {
+            0, 1, 2, 3, 4, 5, 6,          // Todo..Quote
+            -1, -1, -1, 7, 8, -1, -1,     // Market Today CD Sun Word Read Habit
+            -1, -1, -1, -1, -1, 9, -1,    // Map Alm Hol Course Clock Memo Plant
+        };
+        if (app >= 21) continue;
+        app = kFromOrig[app];
+        if (app < 0) continue;
+      } else if (mask_ver < 7) {
+        // ver6：Market=7 … Memo=13 → Sun/Word/Memo
+        static const int8_t kFromV6[14] = {0, 1, 2, 3, 4, 5, 6, -1, -1, 7, 8, -1, -1, 9};
+        if (app >= 14) continue;
+        app = kFromV6[app];
+        if (app < 0) continue;
+      }
+      if (app >= static_cast<int>(AppId::Count)) continue;
       g_cfg.app_sched[g_cfg.app_sched_count].at_min = (uint16_t)at;
       g_cfg.app_sched[g_cfg.app_sched_count].app_id = (uint8_t)app;
       g_cfg.app_sched[g_cfg.app_sched_count].view = (uint8_t)(view < 0 ? 0 : view);
@@ -843,40 +863,37 @@ bool appConfigFromJson(const char *json) {
     g_cfg.ntp_interval_days = 30;
   }
   if (doc["apps_enabled"].is<int>() || doc["apps_enabled"].is<uint32_t>()) {
-    g_cfg.apps_enabled = doc["apps_enabled"].as<uint32_t>() & appsEnabledDefaultMask();
+    // 旧位图先完整读入再映射到当前 Count；不要先按新 mask 截断
+    uint32_t old_mask = doc["apps_enabled"].as<uint32_t>();
+    if (mask_ver < 2) old_mask |= (1UL << 4) | (1UL << 5);  // Status Chess
+    if (mask_ver < 3) old_mask |= (1UL << 6);               // Quote
+    if (mask_ver < 4) {
+      for (int b = 7; b <= 13; b++) old_mask |= (1UL << b);
+    }
+    if (mask_ver < 5) {
+      for (int b = 14; b <= 20; b++) old_mask |= (1UL << b);
+    }
+    if (mask_ver < 7) {
+      uint32_t neu = old_mask & 0x7Fu;  // Todo..Quote
+      auto keep = [&](int ob, int nb) {
+        if (old_mask & (1UL << ob)) neu |= (1UL << nb);
+      };
+      if (mask_ver < 6) {
+        // 最初 21 槽位图
+        keep(10, 7);  // Sun
+        keep(11, 8);  // Word
+        keep(19, 9);  // Memo
+      } else {
+        // ver6：Market=7 … Memo=13
+        keep(9, 7);   // Sun
+        keep(10, 8);  // Word
+        keep(13, 9);  // Memo
+      }
+      g_cfg.apps_enabled = neu;
+    } else {
+      g_cfg.apps_enabled = old_mask & appsEnabledDefaultMask();
+    }
     if (g_cfg.apps_enabled == 0) g_cfg.apps_enabled = appsEnabledDefaultMask();
-    // 旧配置无 apps_mask_ver：把新增 App 默认打开一次
-    const int ver = doc["apps_mask_ver"].is<int>() ? doc["apps_mask_ver"].as<int>() : 0;
-    if (ver < 2) {
-      const uint32_t kNewApps =
-          (1UL << static_cast<int>(AppId::Status)) | (1UL << static_cast<int>(AppId::Chess));
-      g_cfg.apps_enabled |= kNewApps;
-    }
-    if (ver < 3) {
-      g_cfg.apps_enabled |= (1UL << static_cast<int>(AppId::Quote));
-    }
-    // LAB_PACK 实验 App 首次出现时默认打开，方便在设备上挨个看
-    if (ver < 4) {
-      const uint32_t kLab = (1UL << static_cast<int>(AppId::Market)) |
-                            (1UL << static_cast<int>(AppId::Today)) |
-                            (1UL << static_cast<int>(AppId::Countdown)) |
-                            (1UL << static_cast<int>(AppId::Sun)) |
-                            (1UL << static_cast<int>(AppId::Word)) |
-                            (1UL << static_cast<int>(AppId::Read)) |
-                            (1UL << static_cast<int>(AppId::Habit));
-      g_cfg.apps_enabled |= kLab;
-    }
-    if (ver < 5) {
-      const uint32_t kLab2 = (1UL << static_cast<int>(AppId::Map)) |
-                             (1UL << static_cast<int>(AppId::Almanac)) |
-                             (1UL << static_cast<int>(AppId::Holiday)) |
-                             (1UL << static_cast<int>(AppId::Course)) |
-                             (1UL << static_cast<int>(AppId::Clock)) |
-                             (1UL << static_cast<int>(AppId::Memo)) |
-                             (1UL << static_cast<int>(AppId::Plant));
-      g_cfg.apps_enabled |= kLab2;
-    }
-    // /LAB_PACK
     g_cfg.apps_enabled &= appsEnabledDefaultMask();
   } else {
     g_cfg.apps_enabled = appsEnabledDefaultMask();

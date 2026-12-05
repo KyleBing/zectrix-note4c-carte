@@ -13,10 +13,10 @@ struct DiaryDetail {
   String date;
 };
 
-// POST /user/login — saves token (+ email) on success. Captures X-Access-Token if present.
+// POST /user/login（body 含 long_lived=true）— 保存长期凭证与邮箱。
 bool diaryLogin(const char *email, const char *password, String &err);
 
-// GET /diary/detail?diaryId= — uses saved token; persists renewed X-Access-Token.
+// GET /diary/detail?diaryId= — 使用已存 Token；若响应带 X-Access-Token 也会落盘。
 bool diaryFetchById(const char *diary_id, DiaryDetail &out);
 
 // Ensure token exists; if empty returns false (need web login).

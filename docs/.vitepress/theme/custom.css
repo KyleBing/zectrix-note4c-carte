@@ -1,0 +1,133 @@
+/* 首页 hero：冲掉默认 192/256/320 限制，圆角矩形放大展示 */
+.VPHome .VPHero .image {
+  margin: -40px -12px -24px;
+}
+
+.VPHome .VPHero .image-container {
+  width: min(640px, 94vw) !important;
+  height: auto !important;
+  aspect-ratio: 3 / 2;
+  transform: none !important;
+}
+
+.VPHome .VPHero .image-bg {
+  display: none;
+}
+
+.VPHome .VPHero .image-src {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  transform: none !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  object-fit: cover;
+  border-radius: 20px;
+  box-shadow:
+    0 14px 44px rgba(15, 23, 42, 0.2),
+    0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+@media (min-width: 640px) {
+  .VPHome .VPHero .image {
+    margin: -56px -12px -32px;
+  }
+}
+
+@media (min-width: 960px) {
+  .VPHome .VPHero .image {
+    margin: 0;
+    flex-grow: 1;
+    min-width: 0;
+  }
+
+  .VPHome .VPHero .image-container {
+    width: min(560px, 100%) !important;
+  }
+}
+
+/* 首页实机示意 */
+.home-device-teaser {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 1.5rem 2rem;
+  align-items: center;
+  margin: 0.5rem 0 2rem;
+  padding: 1.25rem 0;
+}
+
+.home-device-teaser .teaser-copy p {
+  margin: 0.4rem 0 0;
+  color: var(--vp-c-text-2);
+  line-height: 1.7;
+}
+
+.home-device-teaser .teaser-photos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.home-device-teaser .teaser-photos a {
+  display: block;
+  border-radius: 14px;
+  overflow: hidden;
+  line-height: 0;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.home-device-teaser .teaser-photos a:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+}
+
+.home-device-teaser .teaser-photos img {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  display: block;
+}
+
+@media (max-width: 768px) {
+  .home-device-teaser {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 实机照片展示页：一行一张 */
+.photo-gallery {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.5rem;
+  margin: 1.25rem 0 2rem;
+  max-width: 860px;
+}
+
+.photo-gallery figure {
+  margin: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--vp-c-bg-soft);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+}
+
+.photo-gallery a {
+  display: block;
+  line-height: 0;
+}
+
+.photo-gallery img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.photo-gallery figcaption {
+  padding: 0.65rem 0.85rem 0.8rem;
+  font-size: 0.9rem;
+  color: var(--vp-c-text-2);
+  line-height: 1.4;
+}

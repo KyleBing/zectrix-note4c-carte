@@ -792,7 +792,7 @@ static void handleRoot() {
   kvRow(b, "Portal", String(cfg.portal_base_url));
   kvRow(b, "邮箱", String(cfg.portal_email[0] ? cfg.portal_email : "—"));
   if (cfg.portal_token[0]) {
-    kvRow(b, "Token", String("<span class='pill on'>已保存</span> <span class=hint>将自动续签</span>"));
+    kvRow(b, "Token", String("<span class='pill on'>已保存</span> <span class=hint>长期凭证</span>"));
   } else {
     kvRow(b, "Token", String("<span class='pill off'>未登录</span>"));
   }
@@ -880,7 +880,9 @@ static void handleRoot() {
     if (cfg.idle_off_sec == 0) {
       snprintf(idle, sizeof(idle), "关闭");
     } else {
-      snprintf(idle, sizeof(idle), "%u 秒", (unsigned)cfg.idle_off_sec);
+      const unsigned mins =
+          cfg.idle_off_sec < 60 ? 1u : (unsigned)((cfg.idle_off_sec + 59) / 60);
+      snprintf(idle, sizeof(idle), "%u 分钟", mins);
     }
     kvRow(b, "自动关机", String(idle));
     kvRow(b, "接电仍关机", String(cfg.idle_off_on_power ? "是" : "否"));
@@ -1418,8 +1420,9 @@ static void appendAuthForm(String &b, const AppConfig &cfg) {
 
   // ② 登录
   b += F("<section><h2><span class=set-step>2</span>登录</h2>");
-  b += F("<p class=hint>登录 <code>POST /user/login</code> 保存 JWT；响应头 "
-         "<code>X-Access-Token</code>（剩余 &lt; 7 天）会自动续签。密码仅本次提交，不落盘。</p>");
+  b += F("<p class=hint>登录 <code>POST /user/login</code>，请求体带 "
+         "<code>long_lived: true</code>，保存 Portal 长期凭证（无过期；改密或服务端撤销会话后失效）。"
+         "密码仅本次提交，不落盘。</p>");
   b += F("<div class='set-status");
   if (!has_token) b += F(" empty");
   b += F("'><span class=lbl>Token</span>");
