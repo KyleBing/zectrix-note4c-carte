@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.1.10
+
+- 钉死 PlatformIO `espressif32 @ 8.0.0`：避免 CI 拉到 9.0.0 后 QRCode 在 C23 下编译失败
+
 ## v0.1.9
 
 - 实验页精简：仅保留日月 / 一词 / 便签；旧配置位图与日程 AppId 自动迁移
