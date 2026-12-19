@@ -1,5 +1,6 @@
 #include "app_rtc.h"
 #include "app_config.h"
+#include "app_power.h"
 #include "board.h"
 
 #include <Preferences.h>
@@ -161,6 +162,8 @@ bool rtcSyncFromNtp(uint32_t timeout_ms) {
   struct tm t;
   const uint32_t deadline = millis() + timeout_ms;
   while ((int32_t)(millis() - deadline) < 0) {
+    uiPump();
+    if (uiOpAborted()) return false;
     if (getLocalTime(&t, 200)) {
       RtcDateTime dt;
       dt.ok = true;
@@ -177,7 +180,7 @@ bool rtcSyncFromNtp(uint32_t timeout_ms) {
                     dt.day, dt.hour, dt.minute, dt.second, dt.weekday, (int)wrote);
       return wrote;
     }
-    delay(50);
+    uiPumpDelay(50);
   }
   Serial.println("[RTC] NTP sync timeout");
   return false;

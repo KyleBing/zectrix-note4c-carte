@@ -61,6 +61,15 @@ void powerIdlePoll(bool inhibit);
 // Pet task WDT + yield. Call from blocking waits (EPD, HTTP body, WiFi).
 void wdtPet();
 
+// 按键最高优先级：扫键 + LED + WDT。阻塞等待里必须频繁调用。
+void uiPump();
+void uiPumpDelay(uint32_t ms);
+// 交互长操作：新按键立刻中止当前拉数 / 连网 / 刷屏。
+void uiOpBegin();
+void uiOpEnd();
+bool uiOpAbortable();
+bool uiOpAborted();
+
 // Pause TWDT for long ops: drop loop WDT if on; IDF5+ uses reconfigure(idle_core_mask=0)
 // (not disableCore0WDT — that leaves idle hook → "task not found" spam). Nested.
 void wdtLongOpBegin();

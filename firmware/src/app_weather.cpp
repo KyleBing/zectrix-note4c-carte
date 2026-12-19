@@ -7,6 +7,7 @@
 #include "app_power.h"
 #include "app_led.h"
 #include "app_gfx_icon.h"
+#include "app_net.h"
 
 #include <HTTPClient.h>
 #include <WiFi.h>
@@ -35,10 +36,7 @@ static WeatherNowData g_now_buf;
 static WeatherHourlyData g_hourly_buf;
 static WeatherDailyData g_daily_buf;
 
-static void weatherPump() {
-  powerPoll(false);
-  ledUpdate();
-}
+static void weatherPump() { uiPump(); }
 
 // HTTPS 读 body 时喂灯/看门狗，并截断过大 JSON，避免任务看门狗把板子复位（灯闪几下、屏不更新）。
 class WeatherBodyStream : public Stream {
@@ -49,6 +47,7 @@ class WeatherBodyStream : public Stream {
   void flush() override { inner_.flush(); }
   size_t write(uint8_t) override { return 0; }
   int read() override {
+    if (uiOpAborted()) return -1;
     if (n_ >= cap_) {
       truncated_ = true;
       return -1;
@@ -56,11 +55,11 @@ class WeatherBodyStream : public Stream {
     const int c = inner_.read();
     if (c >= 0) n_++;
     const uint32_t now = millis();
-    if (now - last_pump_ >= 200) {
+    if (now - last_pump_ >= 50) {
       last_pump_ = now;
       weatherPump();
     }
-    return c;
+    return uiOpAborted() ? -1 : c;
   }
   bool truncated() const { return truncated_; }
   size_t bytes() const { return n_; }
@@ -130,8 +129,16 @@ static void filterPortalMeta(JsonDocument &filter) {
 }
 
 static bool ensureWifi(String &err) {
+  if (uiOpAborted()) {
+    err = "aborted";
+    return false;
+  }
   // 关 sleep；长刷屏后仍可能假连，后面 HTTPS 失败会再 force reconnect
   if (wifiPrepareSta(18000)) return true;
+  if (uiOpAborted()) {
+    err = "aborted";
+    return false;
+  }
   if (!hasSavedWifiConfig()) {
     err = "No WiFi. hold UP = config web";
     return false;
@@ -151,15 +158,31 @@ static String weatherUrlHost(const String &url) {
 }
 
 static bool weatherWarmDns(const String &url, String &err) {
+  if (uiOpAborted()) {
+    err = "aborted";
+    return false;
+  }
   const String host = weatherUrlHost(url);
   IPAddress ip;
   if (wifiResolveHost(host.c_str(), ip, 3)) return true;
+  if (uiOpAborted()) {
+    err = "aborted";
+    return false;
+  }
   Serial.printf("[Weather] DNS dead, force WiFi reconnect for %s\n", host.c_str());
   if (!wifiForceReconnect(12000)) {
+    if (uiOpAborted()) {
+      err = "aborted";
+      return false;
+    }
     err = String("WiFi reconnect failed (DNS ") + host + ")";
     return false;
   }
   if (wifiResolveHost(host.c_str(), ip, 3)) return true;
+  if (uiOpAborted()) {
+    err = "aborted";
+    return false;
+  }
   err = String("DNS fail ") + host;
   return false;
 }
@@ -331,7 +354,12 @@ static bool weatherHttpGet(const char *path_and_query, JsonDocument &doc, String
 
     {
       WdtLongOpGuard wdt_off;  // TLS busy-spin 会饿死本核 idle WDT；仅关 loop WDT 不够
-      code = http.GET();
+      code = httpGetAbortable(http, *client);
+      if (uiOpAborted() || code == -100) {
+        http.end();
+        err = "aborted";
+        return false;
+      }
       if (code <= 0) {
         Serial.printf("[Weather] HTTP %d wifi=%d rssi=%d ip=%s heap=%u\n", code, (int)WiFi.status(),
                       wifiStaRssi(), wifiStaIp().c_str(), (unsigned)ESP.getFreeHeap());
@@ -372,6 +400,12 @@ static bool weatherHttpGet(const char *path_and_query, JsonDocument &doc, String
         WiFiClient &stream = http.getStream();
         uint32_t last = millis();
         while (http.connected() && (size < 0 || (int)raw.size() < size)) {
+          weatherPump();
+          if (uiOpAborted()) {
+            http.end();
+            err = "aborted";
+            return false;
+          }
           while (stream.available()) {
             const int c = stream.read();
             if (c < 0) break;
@@ -426,6 +460,10 @@ static bool weatherHttpGet(const char *path_and_query, JsonDocument &doc, String
     break;  // GET 成功拿到 body，离开 retry 循环
   }
 
+  if (uiOpAborted()) {
+    err = "aborted";
+    return false;
+  }
   if (truncated) {
     err = String("JSON truncated >") + (int)kWeatherJsonCap + " " + path_and_query;
     Serial.printf("[Weather] %s\n", err.c_str());
@@ -874,7 +912,7 @@ static void fillDitherRect(EpdSsd2683 &epd, int x, int y, int w, int h, EpdColor
 }
 
 // 7D 柱色带（见 docs/features/behavior.md）：band_lo 为区间下界
-//   ≤-10 黑；[-10,0) 红黑抖；[0,10) 红；[10,20) 红黄抖；[20,30) 红白抖；≥30 黄
+//   <0 红黄抖；[0,10) 红；[10,20) 红黄抖；[20,30) 红白抖；≥30 黄
 static void fillTempZoneRect(EpdSsd2683 &epd, int bx, int bar_w, int y0, int y1, int band_lo) {
   if (y1 < y0 || bar_w <= 0) return;
   const int h = y1 - y0 + 1;
@@ -886,10 +924,8 @@ static void fillTempZoneRect(EpdSsd2683 &epd, int bx, int bar_w, int y0, int y1,
     fillDitherRect(epd, bx, y0, bar_w, h, Theme::Alert, Theme::Accent);
   } else if (band_lo >= 0) {
     epd.fillRect(bx, y0, bar_w, h, Theme::Alert);
-  } else if (band_lo >= -10) {
-    fillDitherRect(epd, bx, y0, bar_w, h, Theme::Alert, Theme::Fg);
   } else {
-    epd.fillRect(bx, y0, bar_w, h, Theme::Fg);
+    fillDitherRect(epd, bx, y0, bar_w, h, Theme::Alert, Theme::Accent);
   }
 }
 
@@ -917,9 +953,9 @@ static void fillTempBandedBar(EpdSsd2683 &epd, int bx, int bar_w, int t_lo, int 
     t_hi = t_lo;
     t_lo = tmp;
   }
-  static const int kLo[] = {-1000, -10, 0, 10, 20, 30};
-  static const int kHi[] = {-10, 0, 10, 20, 30, 1000};
-  for (int i = 0; i < 6; i++) {
+  static const int kLo[] = {-1000, 0, 10, 20, 30};
+  static const int kHi[] = {0, 10, 20, 30, 1000};
+  for (int i = 0; i < 5; i++) {
     if (t_hi < kLo[i] || t_lo >= kHi[i]) continue;
     fillTempSeg(epd, bx, bar_w, imax(t_lo, kLo[i]), imin(t_hi, kHi[i]), kLo[i], t_min, t_max,
                 y_top, y_bot, clip_y0, clip_y1);
@@ -951,8 +987,18 @@ static void drawTempRangeChart(EpdSsd2683 &epd, int y, int bottom, const Weather
   constexpr int kDateWdGap = 3;  // 7d：日期与周几之间
   const int cap_h = hourly ? lh : (lh * 2 + kDateWdGap);
   const int above_h = lh + 3;
-  const int min_lab_h = hourly ? 0 : (lh + 3);
   constexpr int kBarCapGap = 8;  // 柱底与小时/日期标签间距
+
+  // 小时：出现 0℃ 或零下时改以 0 为基线，柱向上 / 向下延伸
+  bool hourly_zero = false;
+  bool hourly_neg = false;
+  if (hourly) {
+    for (int i = 0; i < n; i++) {
+      if (cols[i].t_hi <= 0) hourly_zero = true;
+      if (cols[i].t_hi < 0) hourly_neg = true;
+    }
+  }
+  const int min_lab_h = (!hourly || hourly_neg) ? (lh + 3) : 0;
   const int y_top = y + icon_sz + 5 + above_h;
   const int y_bot = bottom - cap_h - kBarCapGap - min_lab_h;
   if (y_bot - y_top < 20) return;
@@ -963,6 +1009,10 @@ static void drawTempRangeChart(EpdSsd2683 &epd, int y, int bottom, const Weather
     t_min = imin(t_min, cols[i].t_lo);
     t_max = imax(t_max, cols[i].t_hi);
   }
+  if (hourly_zero) {
+    t_min = imin(t_min, 0);
+    t_max = imax(t_max, 0);
+  }
   t_min -= 1;
   t_max += 1;
   if (t_max <= t_min) t_max = t_min + 1;
@@ -970,6 +1020,8 @@ static void drawTempRangeChart(EpdSsd2683 &epd, int y, int bottom, const Weather
   int bar_w = slot * 2 / 3;
   if (bar_w < 6) bar_w = 6;
   if (bar_w > 20) bar_w = 20;
+
+  const int y_zero = hourly_zero ? mapTempY(0, t_min, t_max, y_top, y_bot) : 0;
 
   for (int i = 0; i < n; i++) {
     const int cx = plot_x + slot * i + slot / 2;
@@ -982,23 +1034,38 @@ static void drawTempRangeChart(EpdSsd2683 &epd, int y, int bottom, const Weather
       y_hi = y_lo;
       y_lo = tmp;
     }
-    if (hourly) {
+    const int bx = cx - bar_w / 2;
+    if (hourly && hourly_zero) {
+      const int t = cols[i].t_hi;
+      int yt = mapTempY(t, t_min, t_max, y_top, y_bot);
+      if (t > 0) {
+        if (yt >= y_zero) yt = y_zero - 1;
+        yt = imax(yt, y_top);
+        epd.fillRect(bx, yt, bar_w, y_zero - yt + 1, Theme::Alert);
+        drawCenteredLarge(epd, cx, yt - 3 - lh, yt, cols[i].above, Theme::Alert);
+      } else if (t < 0) {
+        if (yt <= y_zero) yt = y_zero + 1;
+        yt = imin(yt, y_bot);
+        fillDitherRect(epd, bx, y_zero, bar_w, yt - y_zero + 1, Theme::Alert, Theme::Accent);
+        drawCenteredLarge(epd, cx, yt + 3, yt + 3 + lh, cols[i].above, Theme::Alert);
+      } else {
+        drawCenteredLarge(epd, cx, y_zero - 3 - lh, y_zero, cols[i].above, Theme::Alert);
+      }
+    } else if (hourly) {
       int h = y_bot - y_hi + 1;
       if (h < 4) h = 4;
       y_hi = y_bot - h + 1;
       y_lo = y_bot;
-    } else if (y_lo - y_hi + 1 < 6) {
-      y_lo = y_hi + 5;
-      if (y_lo > y_bot) {
-        y_lo = y_bot;
-        y_hi = imax(y_top, y_lo - 5);
-      }
-    }
-    const int bx = cx - bar_w / 2;
-    if (hourly) {
       epd.fillRect(bx, y_hi, bar_w, y_lo - y_hi + 1, Theme::Alert);
       drawCenteredLarge(epd, cx, y_hi - 3 - lh, y_hi, cols[i].above, Theme::Alert);
     } else {
+      if (y_lo - y_hi + 1 < 6) {
+        y_lo = y_hi + 5;
+        if (y_lo > y_bot) {
+          y_lo = y_bot;
+          y_hi = imax(y_top, y_lo - 5);
+        }
+      }
       fillTempBandedBar(epd, bx, bar_w, cols[i].t_lo, cols[i].t_hi, t_min, t_max, y_top, y_bot,
                         y_hi, y_lo);
       // 最低高度撑开时，空隙用端点色带补齐
@@ -1186,7 +1253,7 @@ void weatherDrawNow(EpdSsd2683 &epd, const WeatherNowData &now, const WeatherHou
     const int content_y = y + imax(0, (big - block_h) / 2);
     const int loc_y = y + imax(0, (big - dlh) / 2);
 
-    // 一行 2×：天气名 + 气温℃ + 湿度（湿度红黄抖）
+    // 一行 2×：天气名 + 气温℃ + 湿度。零下纯红，零上（含 0℃）红黄抖。
     snprintf(temp_s, sizeof(temp_s), "%s℃", now.temp.c_str());
     snprintf(hum_s, sizeof(hum_s), "%s%%", now.humidity.c_str());
     const char *name = now.text.c_str();
@@ -1194,18 +1261,29 @@ void weatherDrawNow(EpdSsd2683 &epd, const WeatherNowData &now, const WeatherHou
     int cx = tx;
     const int row1_y = content_y;
     const int row1_max_y = row1_y + dlh;
+    const bool temp_below0 = now.temp.length() && parseTempC(now.temp) < 0;
     if (name && name[0]) {
       fontDrawTextWrappedDouble(epd, cx, row1_y, tw - (cx - tx), row1_max_y, name, Theme::Alert);
       cx += largeTextWidth(name) * 2 + gap;
     }
     if (now.temp.length()) {
-      fontDrawTextWrappedDouble(epd, cx, row1_y, imax(8, tw - (cx - tx)), row1_max_y, temp_s,
-                                Theme::Alert);
+      if (temp_below0) {
+        fontDrawTextWrappedDouble(epd, cx, row1_y, imax(8, tw - (cx - tx)), row1_max_y, temp_s,
+                                  Theme::Alert);
+      } else {
+        fontDrawTextWrappedDoubleDither(epd, cx, row1_y, imax(8, tw - (cx - tx)), row1_max_y, temp_s,
+                                        Theme::Alert, Theme::Accent);
+      }
       cx += largeTextWidth(temp_s) * 2 + gap;
     }
     if (now.humidity.length() && cx - tx < tw) {
-      fontDrawTextWrappedDoubleDither(epd, cx, row1_y, imax(8, tw - (cx - tx)), row1_max_y, hum_s,
-                                      Theme::Alert, Theme::Accent);
+      if (temp_below0) {
+        fontDrawTextWrappedDouble(epd, cx, row1_y, imax(8, tw - (cx - tx)), row1_max_y, hum_s,
+                                  Theme::Alert);
+      } else {
+        fontDrawTextWrappedDoubleDither(epd, cx, row1_y, imax(8, tw - (cx - tx)), row1_max_y, hum_s,
+                                        Theme::Alert, Theme::Accent);
+      }
     }
     int ty = content_y + dlh + 4;
 
@@ -1305,6 +1383,7 @@ bool weatherShowMode(EpdSsd2683 &epd, WeatherMode mode) {
   // 定时/手动刷新都先确保有网；没有可用 WiFi 时用居中提示页
   String wifi_err;
   if (!ensureWifi(wifi_err)) {
+    if (uiOpAborted()) return false;
     errorLog("weather", wifi_err.length() ? wifi_err : "no wifi");
     wifiDrawNoNetworkPage(epd);
     return true;
@@ -1315,10 +1394,12 @@ bool weatherShowMode(EpdSsd2683 &epd, WeatherMode mode) {
     case WeatherMode::Hour12:
     case WeatherMode::Now: {
       const bool ok_now = weatherFetchNow(g_now_buf);
+      if (uiOpAborted()) return false;
       if (!ok_now) {
         errorLog("weather", g_now_buf.message.length() ? g_now_buf.message : "now fetch failed");
       }
       const bool ok_h = weatherFetchHourly("24h", g_hourly_buf);
+      if (uiOpAborted()) return false;
       if (!ok_h) {
         errorLog("weather",
                  g_hourly_buf.message.length() ? g_hourly_buf.message : "hourly fetch failed");
@@ -1331,6 +1412,7 @@ bool weatherShowMode(EpdSsd2683 &epd, WeatherMode mode) {
     case WeatherMode::Week14:
     case WeatherMode::Week7: {
       const bool ok = weatherFetchDaily("7d", g_daily_buf);
+      if (uiOpAborted()) return false;
       if (!ok) errorLog("weather", g_daily_buf.message.length() ? g_daily_buf.message : "daily 7d failed");
       fetched_ok = ok;
       weatherDrawForecast(epd, g_daily_buf, WeatherMode::Week7, ok ? "OK" : "err");

@@ -11,6 +11,7 @@
  *
  * LED: 按键按下即亮、松开即灭；长按阈值到达时闪两下（可松手）；刷屏过程不亮，完成后一闪；慢闪连 WiFi；失败三短闪
  *
+ * Keys are highest priority: any new press aborts fetch / WiFi / refresh in progress.
  * EPD: 四色全刷可被导航键中断；停手后目标页会完整刷完并停留。
  */
 
@@ -163,7 +164,7 @@ static void drawConfigWebPage(bool ok) {
     fontDrawTextWrapped(epd, 8, 64, 384, 260, "热点密码至少 8 位", Theme::Fg);
     fontDrawTextWrapped(epd, 8, 88, 384, 260, "再试：长按上键约 1.5 秒", Theme::Fg);
     fontDrawTextWrapped(epd, 8, 112, 384, 260, "详情见 USB 串口日志", Theme::Fg);
-    epd.display(false);
+    epd.display(true);
     return;
   }
 
@@ -257,7 +258,7 @@ static void drawConfigWebPage(bool ok) {
     }
     fontDrawTextWrapped(epd, 8, y, 384, kMaxY, line, Theme::Fg);
   }
-  epd.display(false);
+  epd.display(true);
 }
 
 static bool showCurrentApp(bool refresh) {
@@ -374,12 +375,15 @@ static NavDrainResult drainNavAfterEpdAbort() {
 static InteractiveShowResult runInteractiveShow(bool refresh) {
   bool r = refresh;
   for (;;) {
+    uiOpBegin();
     const bool ok = showCurrentApp(r);
+    const bool aborted = epd.wasAborted() || uiOpAborted();
+    uiOpEnd();
     r = false;
-    if (!epd.wasAborted()) {
+    if (!aborted) {
       return ok ? InteractiveShowResult::Ok : InteractiveShowResult::Fail;
     }
-    Serial.println("[UI] EPD refresh interrupted by key");
+    Serial.println("[UI] operation interrupted by key");
     const NavDrainResult nav = drainNavAfterEpdAbort();
     if (nav == NavDrainResult::OpenWeb) return InteractiveShowResult::WantWeb;
     if (nav == NavDrainResult::Applied) {
@@ -494,6 +498,7 @@ void setup() {
   }
   powerNotifyForegroundApp(g_app);
 
+  bool timer_aborted = false;
   // 定时醒：到期才刷；早醒（INT 未抬/同一分钟）只再睡，不翻页；静默时段跳过动作
   if (timer_wake) {
     rtcAlarmClear();
@@ -525,16 +530,25 @@ void setup() {
           else if (labOwns(g_app)) labStampNow(g_app);  // LAB_PACK
         }
       }
-      epd.suppressInterruptOnce();
+      uiOpBegin();
       const bool ok = showCurrentApp(g_app == AppId::Album || g_app == AppId::Chess ||
                                      g_app == AppId::Quote ||
                                      (labOwns(g_app) && labTimerAdvances(g_app)));  // LAB_PACK
-      Serial.printf("[PWR] timer refresh ok=%d -> sleep\n", (int)ok);
+      const bool aborted = epd.wasAborted() || uiOpAborted();
+      uiOpEnd();
+      Serial.printf("[PWR] timer refresh ok=%d abort=%d\n", (int)ok, (int)aborted);
       persistUi();
+      if (aborted) {
+        timer_aborted = true;
+        Serial.println("[PWR] timer refresh aborted by key -> stay interactive");
+      } else {
+        powerOffNow();  // 不返回
+      }
     } else {
       Serial.println("[PWR] timer early wake -> sleep without refresh");
+      powerOffNow();  // 不返回
     }
-    powerOffNow();  // 不返回
+    // 按键打断定时刷屏：落入下方交互开机，处理这次按键
   }
 
   // 交互开机：清定时深睡标记 + 遗留闹钟
@@ -542,18 +556,25 @@ void setup() {
   rtcAlarmClear();
 
   // 新固件刷入后首屏展示 LOGO/版本（每个 APP_BUILD 一次）；平时上电仍不刷屏
-  if (splashShowIfNeeded(epd)) {
+  uiOpBegin();
+  const bool splashed = splashShowIfNeeded(epd);
+  const bool splash_aborted = epd.wasAborted() || uiOpAborted();
+  uiOpEnd();
+  if (splashed) {
     // 接电（含 USB 刷机）闪屏后保持开机，避免刷完还要再按键
-    if (batteryOnPower()) {
-      Serial.printf("[UI] splash build=%d -> stay on (powered)\n", APP_BUILD);
+    if (batteryOnPower() || splash_aborted) {
+      Serial.printf("[UI] splash build=%d -> stay on (powered=%d abort=%d)\n", APP_BUILD,
+                    (int)batteryOnPower(), (int)splash_aborted);
     } else {
       Serial.printf("[UI] splash build=%d -> sleep\n", APP_BUILD);
       powerOffNow();  // 未接电：闪屏后关机，按下键再开机
     }
   }
-  ledBootFlash();
+  const bool setup_key_abort =
+      timer_aborted || splash_aborted || powerNavAnyHeld() || powerNavShouldAbort();
+  if (!setup_key_abort) ledBootFlash();
   powerIdleSetTimeoutSec(getAppConfig().idle_off_sec);
-  suppressKeys(500);  // ignore boot bounce after power-on
+  if (!setup_key_abort) suppressKeys(500);  // ignore boot bounce after power-on
 }
 
 void loop() {
@@ -583,13 +604,13 @@ void loop() {
       ledSet(LedPattern::ErrorBurst);
       const uint32_t t = millis();
       while (millis() - t < 1800) {
-        ledUpdate();
-        powerPoll(false);
+        uiPump();
+        if (powerNavShouldAbort()) break;
         delay(10);
       }
       ledOff();
     }
-    suppressKeys(80);
+    if (!powerNavShouldAbort()) suppressKeys(80);
     busy = false;
   };
 
@@ -597,15 +618,24 @@ void loop() {
     const InteractiveShowResult sr = runInteractiveShow(refresh);
     if (sr == InteractiveShowResult::WantWeb) {
       ledSet(LedPattern::BlinkSlow);
+      uiOpBegin();
       const bool ok = enterConfigWeb();
+      const bool web_aborted = epd.wasAborted() || uiOpAborted();
+      uiOpEnd();
+      if (web_aborted) {
+        Serial.println("[UI] config web interrupted by key");
+        webStop();
+        busy = false;
+        return;
+      }
       if (ok) {
         ledDoneFlash();
       } else {
         ledSet(LedPattern::ErrorBurst);
         const uint32_t t = millis();
         while (millis() - t < 1800) {
-          ledUpdate();
-          powerPoll(false);
+          uiPump();
+          if (powerNavShouldAbort()) break;
           delay(10);
         }
         ledOff();
@@ -709,8 +739,16 @@ void loop() {
       powerIdleTouch();
       Serial.println("[UI] web cast -> EPD (stay in config web)");
       bool ok = false;
+      uiOpBegin();
       albumTakeDisplay(epd, &ok);
+      const bool cast_aborted = epd.wasAborted() || uiOpAborted();
+      uiOpEnd();
       albumSetCastBusy(false);
+      if (cast_aborted) {
+        Serial.println("[UI] web cast interrupted by key");
+        busy = false;
+        return;
+      }
       if (ok) {
         ledDoneFlash();
       } else {
@@ -769,20 +807,29 @@ void loop() {
   if (powerTakeUpLong()) {
     busy = true;
     ledSet(LedPattern::BlinkSlow);
+    uiOpBegin();
     const bool ok = enterConfigWeb();
+    const bool web_aborted = epd.wasAborted() || uiOpAborted();
+    uiOpEnd();
+    if (web_aborted) {
+      Serial.println("[UI] config web interrupted by key");
+      webStop();
+      busy = false;
+      return;
+    }
     if (ok) {
       ledDoneFlash();
     } else {
       ledSet(LedPattern::ErrorBurst);
       const uint32_t t = millis();
       while (millis() - t < 1800) {
-        ledUpdate();
-        powerPoll(false);
+        uiPump();
+        if (powerNavShouldAbort()) break;
         delay(10);
       }
       ledOff();
     }
-    suppressKeys(500);
+    if (!powerNavShouldAbort()) suppressKeys(500);
     busy = false;
     return;
   }

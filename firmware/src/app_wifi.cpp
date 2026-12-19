@@ -11,6 +11,9 @@
 #include <cstring>
 #include <cstdlib>
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
 // 扫描仅用于 wifiAnySavedVisible；连网不再依赖扫描结果
 static constexpr uint32_t kScanBudgetMs = 3000;
 // 上次连上的优先给足关联+DHCP；其余档案略短
@@ -31,14 +34,14 @@ static bool tryConnectOne(const char *ssid, const char *password, uint32_t timeo
   WiFi.setAutoReconnect(false);
   if (WiFi.status() == WL_CONNECTED || WiFi.SSID().length() > 0) {
     WiFi.disconnect(true);
-    delay(120);
+    uiPumpDelay(120);
   }
 
   const bool radio_was_off = WiFi.getMode() == WIFI_OFF;
   WiFi.persistent(false);  // 不写 NVS，避免和手动 begin 抢上次凭证
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  if (radio_was_off) delay(150);
+  if (radio_was_off) uiPumpDelay(150);
 
   Serial.printf("[WiFi] begin %s timeout=%lums\n", ssid, (unsigned long)timeout_ms);
   WiFi.begin(ssid, password ? password : "");
@@ -58,12 +61,12 @@ static bool tryConnectOne(const char *ssid, const char *password, uint32_t timeo
         (st == WL_CONNECT_FAILED || st == WL_NO_SSID_AVAIL)) {
       Serial.printf("[WiFi] retry begin %s status=%u\n", ssid, (unsigned)st);
       WiFi.disconnect(false);
-      delay(80);
+      uiPumpDelay(80);
       WiFi.begin(ssid, password ? password : "");
       retried = true;
     }
-    powerPoll();  // 连网等待中允许 DOWN 2s 关机
-    ledUpdate();
+    uiPump();
+    if (uiOpAborted()) return false;
     delay(100);
   }
   if (staHasIp()) {
@@ -73,19 +76,19 @@ static bool tryConnectOne(const char *ssid, const char *password, uint32_t timeo
   Serial.printf("[WiFi] fail %s status=%d ip=%s\n", ssid, (int)WiFi.status(),
                 WiFi.localIP().toString().c_str());
   WiFi.disconnect(true);
-  delay(80);
+  uiPumpDelay(80);
   return false;
 }
 
 static void wifiEnsureStaRadio() {
   if (WiFi.getMode() == WIFI_AP || WiFi.getMode() == WIFI_AP_STA) {
     wifiStopAp();
-    delay(80);
+    uiPumpDelay(80);
   }
   const bool radio_was_off = WiFi.getMode() == WIFI_OFF;
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  if (radio_was_off) delay(120);
+  if (radio_was_off) uiPumpDelay(120);
 }
 
 // 异步扫描，最多等 budget_ms；超时仍在跑则再等到结束，避免空结果
@@ -116,8 +119,11 @@ static int wifiScanBudget(uint32_t budget_ms) {
       WiFi.scanDelete();
       return -1;
     }
-    powerPoll();
-    ledUpdate();
+    uiPump();
+    if (uiOpAborted()) {
+      WiFi.scanDelete();
+      return -1;
+    }
     delay(40);
   }
   Serial.printf("[WiFi] scan done n=%d elapsed=%lums\n", (int)n, (unsigned long)(millis() - t0));
@@ -237,6 +243,7 @@ bool wifiConnectSaved(uint32_t timeout_ms) {
     const uint32_t each = (k == 0 && active_idx >= 0) ? kLastUsedMs : kOtherMs;
     Serial.printf("[WiFi] try %s (%lums)%s\n", p.ssid, (unsigned long)each,
                   (order[k] == active_idx) ? " last" : "");
+    if (uiOpAborted()) return false;
     if (tryConnectOne(p.ssid, p.password, each)) {
       Serial.printf("[WiFi] connected %s ip=%s rssi=%ld\n", p.ssid, WiFi.localIP().toString().c_str(),
                     (long)WiFi.RSSI());
@@ -418,9 +425,26 @@ bool wifiForceReconnect(uint32_t timeout_ms) {
   WiFi.setSleep(false);
   if (WiFi.getMode() != WIFI_OFF) {
     WiFi.disconnect(false);
-    delay(120);
+    uiPumpDelay(120);
   }
+  if (uiOpAborted()) return false;
   return wifiConnectSaved(timeout_ms);
+}
+
+struct DnsJob {
+  char host[96];
+  IPAddress ip;
+  volatile bool ok = false;
+  volatile bool done = false;
+};
+
+static void dnsTaskFn(void *arg) {
+  auto *job = static_cast<DnsJob *>(arg);
+  IPAddress ip;
+  job->ok = WiFi.hostByName(job->host, ip) && (uint32_t)ip != 0;
+  if (job->ok) job->ip = ip;
+  job->done = true;
+  vTaskDelete(nullptr);
 }
 
 bool wifiResolveHost(const char *host, IPAddress &out, int tries) {
@@ -428,16 +452,37 @@ bool wifiResolveHost(const char *host, IPAddress &out, int tries) {
   if (!host || !host[0] || tries < 1) return false;
   WiFi.setSleep(false);
   for (int i = 0; i < tries; i++) {
+    if (uiOpAborted()) return false;
     IPAddress ip;
-    if (WiFi.hostByName(host, ip) && (uint32_t)ip != 0) {
+    bool resolved = false;
+    if (uiOpAbortable()) {
+      DnsJob job;
+      strncpy(job.host, host, sizeof(job.host) - 1);
+      job.host[sizeof(job.host) - 1] = '\0';
+      TaskHandle_t th = nullptr;
+      if (xTaskCreatePinnedToCore(dnsTaskFn, "dns", 8192, &job, 1, &th, 0) == pdPASS) {
+        bool stopping = false;
+        while (!job.done) {
+          uiPump();
+          if (uiOpAborted()) stopping = true;
+          delay(10);
+        }
+        (void)stopping;
+        resolved = job.ok;
+        ip = job.ip;
+      } else {
+        resolved = WiFi.hostByName(host, ip) && (uint32_t)ip != 0;
+      }
+    } else {
+      resolved = WiFi.hostByName(host, ip) && (uint32_t)ip != 0;
+    }
+    if (resolved) {
       out = ip;
       if (i > 0) Serial.printf("[WiFi] DNS ok %s -> %s (try %d)\n", host, ip.toString().c_str(), i + 1);
-      return true;
+      return !uiOpAborted();
     }
     Serial.printf("[WiFi] DNS fail %s try=%d/%d status=%d\n", host, i + 1, tries, (int)WiFi.status());
-    delay(250);
-    powerPoll(false);
-    ledUpdate();
+    uiPumpDelay(250);
   }
   return false;
 }

@@ -508,6 +508,45 @@ void powerOffNow() {
   }
 }
 
+static bool g_ui_abortable = false;
+static bool g_ui_aborted = false;
+
+void uiPump() {
+  if (!powerNavArmed()) {
+    powerPoll(false);
+  } else {
+    powerPoll(true);
+  }
+  ledUpdate();
+  if (g_ui_abortable && !g_ui_aborted && powerNavArmed() && powerNavShouldAbort()) {
+    g_ui_aborted = true;
+    Serial.println("[UI] key abort current operation");
+  }
+}
+
+void uiPumpDelay(uint32_t ms) {
+  const uint32_t t0 = millis();
+  while ((millis() - t0) < ms) {
+    uiPump();
+    const uint32_t elapsed = millis() - t0;
+    if (elapsed >= ms) break;
+    const uint32_t left = ms - elapsed;
+    delay(left > 10 ? 10 : left);
+  }
+}
+
+void uiOpBegin() {
+  g_ui_abortable = true;
+  g_ui_aborted = false;
+  powerNavDisarmUntilRelease();
+}
+
+void uiOpEnd() { g_ui_abortable = false; }
+
+bool uiOpAbortable() { return g_ui_abortable; }
+
+bool uiOpAborted() { return g_ui_aborted; }
+
 void powerPoll(bool latch_short) {
   wdtPet();
   batteryPoll();

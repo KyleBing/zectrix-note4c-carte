@@ -419,9 +419,9 @@ bool albumTakeDisplay(EpdSsd2683 &epd, bool *out_ok) {
     char path[40];
     snprintf(path, sizeof(path), "%s/%s", ALBUM_DIR, name);
     // Web 配置页投屏：原样刷帧，不切 App、不叠相册标题栏
-    ok = albumShowPath(epd, path, nullptr, /*allow_interrupt=*/false, /*overlay_header=*/false);
+    ok = albumShowPath(epd, path, nullptr, /*allow_interrupt=*/true, /*overlay_header=*/false);
   } else if (kind == AlbumPendKind::Preview) {
-    ok = albumShowPath(epd, ALBUM_PREVIEW_PATH, nullptr, /*allow_interrupt=*/false,
+    ok = albumShowPath(epd, ALBUM_PREVIEW_PATH, nullptr, /*allow_interrupt=*/true,
                        /*overlay_header=*/false);
   }
   if (out_ok) *out_ok = ok;

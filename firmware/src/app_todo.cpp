@@ -5,6 +5,7 @@
 #include "app_wifi.h"
 #include "app_theme.h"
 #include "app_errorlog.h"
+#include "app_power.h"
 
 #include <cstdio>
 #include <cstring>
@@ -172,11 +173,13 @@ bool todoRefreshAndDraw(EpdSsd2683 &epd) {
 
   if (!wifiIsStaConnected()) {
     if (!hasSavedWifiConfig() || !wifiPrepareSta(18000)) {
+      if (uiOpAborted()) return false;
       errorLog("todo", "no wifi");
       wifiDrawNoNetworkPage(epd);
       return true;
     }
   }
+  if (uiOpAborted()) return false;
 
   if (!diaryHasToken()) {
     d.message = "未登录 Portal。请在配置网页打开 /auth 登录。";
@@ -190,6 +193,7 @@ bool todoRefreshAndDraw(EpdSsd2683 &epd) {
 
   Serial.printf("[Todo] fetch diary %s\n", cfg.diary_id);
   if (!diaryFetchById(cfg.diary_id, d)) {
+    if (uiOpAborted()) return false;
     if (!d.message.length()) d.message = "拉取待办失败";
     else d.message = String("拉取待办失败：") + d.message;
     return failDraw();

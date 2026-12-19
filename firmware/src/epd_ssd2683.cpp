@@ -45,7 +45,7 @@ bool EpdSsd2683::begin(int sck, int mosi, int cs, int dc, int rst, int busy, int
 
 void EpdSsd2683::powerOn() {
   digitalWrite(pin_pwr_, HIGH);
-  delay(10);
+  uiPumpDelay(10);
 }
 
 void EpdSsd2683::powerOff() {
@@ -70,21 +70,12 @@ bool EpdSsd2683::waitBusy(uint32_t timeout_ms) {
       Serial.println("[EPD] busy timeout");
       break;
     }
-    if (allow_interrupt_) {
-      if (!powerNavArmed()) {
-        powerPoll(false);  // ignore trigger-key release
-      } else {
-        powerPoll(true);
-        if (powerNavShouldAbort()) {
-          aborted_ = true;
-          return false;
-        }
-      }
-    } else {
-      powerPoll(false);  // power-off only; do not latch shorts
+    uiPump();
+    if ((allow_interrupt_ || uiOpAbortable()) && powerNavArmed() &&
+        (powerNavShouldAbort() || uiOpAborted())) {
+      aborted_ = true;
+      return false;
     }
-    ledUpdate();
-    wdtPet();
     delay(20);
   }
   return true;
@@ -119,11 +110,11 @@ void EpdSsd2683::writeBytes(const uint8_t *buf, int len) {
 
 void EpdSsd2683::hwReset() {
   digitalWrite(pin_rst_, HIGH);
-  delay(10);
+  uiPumpDelay(10);
   digitalWrite(pin_rst_, LOW);
-  delay(20);
+  uiPumpDelay(20);
   digitalWrite(pin_rst_, HIGH);
-  delay(10);
+  uiPumpDelay(10);
   (void)waitBusy();
 }
 
@@ -136,17 +127,17 @@ void EpdSsd2683::initPanel() {
 bool EpdSsd2683::turnOnDisplay() {
   sendCommand(0x04);  // power on
   if (!waitBusy()) return false;
-  delay(10);
+  uiPumpDelay(10);
 
   sendCommand(0x12);  // display refresh
   sendData(0x00);
-  delay(10);
+  uiPumpDelay(10);
   if (!waitBusy()) return false;
 
   sendCommand(0x02);  // power off
   sendData(0x00);
   if (!waitBusy()) return false;
-  delay(20);
+  uiPumpDelay(20);
 
   sendCommand(0x07);  // deep sleep
   sendData(0xA5);
@@ -289,6 +280,7 @@ bool EpdSsd2683::display(bool allow_interrupt) {
     allow_interrupt = false;
     suppress_interrupt_once_ = false;
   }
+  if (uiOpAbortable()) allow_interrupt = true;
   allow_interrupt_ = allow_interrupt;
   // 刷屏过程不亮：清掉拉数 BlinkFast / 连网 BlinkSlow 等残留图案（完成后由 ledDoneFlash 一闪）
   ledOff();
@@ -320,21 +312,13 @@ bool EpdSsd2683::display(bool allow_interrupt) {
   for (int y = 0; y < kHeight; y++) {
     writeBytes(fb_ + y * kBytesPerRow, kBytesPerRow);
     if ((y & 15) == 15) {
-      if (allow_interrupt_) {
-        if (!powerNavArmed()) {
-          powerPoll(false);
-        } else {
-          powerPoll(true);
-          if (powerNavShouldAbort()) {
-            aborted_ = true;
-            stopPanel();
-            Serial.printf("[EPD] full refresh aborted in %lu ms\n",
-                          (unsigned long)(millis() - t0));
-            return false;
-          }
-        }
-      } else {
-        wdtPet();
+      uiPump();
+      if ((allow_interrupt_ || uiOpAbortable()) && powerNavArmed() &&
+          (powerNavShouldAbort() || uiOpAborted())) {
+        aborted_ = true;
+        stopPanel();
+        Serial.printf("[EPD] full refresh aborted in %lu ms\n", (unsigned long)(millis() - t0));
+        return false;
       }
       delay(1);
     }

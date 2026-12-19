@@ -9,6 +9,7 @@
 #include "app_version.h"
 #include "app_wifi.h"
 #include "app_errorlog.h"
+#include "app_power.h"
 
 #include <cstdio>
 #include <ctime>
@@ -133,6 +134,7 @@ bool calendarShow(EpdSsd2683 &epd) {
   } else if (!rtcIsValid() && hasSavedWifiConfig()) {
     wifiConnectSaved(12000);
   }
+  if (uiOpAborted()) return false;
 
   RtcDateTime now;
   if (!rtcRead(now)) {

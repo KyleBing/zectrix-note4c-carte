@@ -7,6 +7,8 @@
 #include "app_footer.h"
 #include "app_version.h"
 #include "app_led.h"
+#include "app_power.h"
+#include "app_net.h"
 
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
@@ -71,11 +73,16 @@ bool diaryLogin(const char *email, const char *password, String &err) {
   const char *headerKeys[] = {kRenewHeader};
   http.collectHeaders(headerKeys, 1);
 
-  const int code = http.POST(payload);
-  const String resp = http.getString();
+  const int code = httpPostAbortable(http, client, payload);
+  String resp;
+  if (code > 0) httpReadAllAbortable(http, resp, 32 * 1024);
   captureRenewedToken(http);
   http.end();
   ledOff();
+  if (uiOpAborted() || code == -100) {
+    err = "aborted";
+    return false;
+  }
 
   if (code <= 0) {
     err = String("HTTP error ") + code;
@@ -129,12 +136,17 @@ bool diaryFetchById(const char *diary_id, DiaryDetail &out) {
   const char *headerKeys[] = {kRenewHeader};
   http.collectHeaders(headerKeys, 1);
 
-  const int code = http.GET();
-  const String resp = http.getString();
+  const int code = httpGetAbortable(http, client);
+  String resp;
+  if (code > 0) httpReadAllAbortable(http, resp, 48 * 1024);
   captureRenewedToken(http);
   http.end();
   // 保持图案至刷屏结束由 finishAction 收尾；失败路径也由上层 ErrorBurst
 
+  if (uiOpAborted() || code == -100) {
+    out.message = "aborted";
+    return false;
+  }
   if (code <= 0) {
     out.message = String("HTTP error ") + code;
     return false;
