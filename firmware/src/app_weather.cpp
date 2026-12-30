@@ -1049,6 +1049,8 @@ static void drawTempRangeChart(EpdSsd2683 &epd, int y, int bottom, const Weather
         fillDitherRect(epd, bx, y_zero, bar_w, yt - y_zero + 1, Theme::Alert, Theme::Accent);
         drawCenteredLarge(epd, cx, yt + 3, yt + 3 + lh, cols[i].above, Theme::Alert);
       } else {
+        // 0℃：柱宽红色小横线标出基线位置
+        epd.fillRect(bx, y_zero, bar_w, 2, Theme::Alert);
         drawCenteredLarge(epd, cx, y_zero - 3 - lh, y_zero, cols[i].above, Theme::Alert);
       }
     } else if (hourly) {
